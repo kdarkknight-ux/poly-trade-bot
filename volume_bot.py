@@ -1,31 +1,25 @@
-# TESTNET ONLY. Order book par buy -> sell round trips.
-import os
-import time
-import uuid
-import asyncio
+# TESTNET ONLY. Saare USDT markets par buy -> sell.
+import os, time, uuid, asyncio
 from decimal import Decimal
-
-from polyester import AsyncPolyester, POLYESTER_TESTNET_ENVIRONMENT
+from polyester import AsyncPolyester, POLYESTER_TESTNET_ENVIRONMENT, PolyesterApiError
 from polyester.models import OrderId
 
-SYMBOL = "BTC-USDT"
-LEG = Decimal("510")        # har buy ka size (USDT)
-TARGET = Decimal("10000")   # total volume
-DURATION = 300              # seconds
-SLIPPAGE_BPS = 100
+LEG = Decimal("510")
+TARGET = Decimal("10000")   # sab markets ka total
+DURATION = 300
 
 
-async def trade(client, side, **size):
+async def trade(client, symbol, side, **size):
     created = await client.orders.create(
-        symbol=SYMBOL, side=side, order_type="market", tif="ioc",
-        max_slippage_bps=SLIPPAGE_BPS,
+        symbol=symbol, side=side, order_type="market", tif="ioc",
+        max_slippage_bps=100,
         client_order_id="vol-" + uuid.uuid4().hex[:24], **size)
-
-    details = await client.orders.wait_for_order_trades_complete(
-        key=OrderId(created.order_id), timeout=20.0)
-    order = details.order
-    if order is None or order.avg_price is None:
-        raise RuntimeError(f"{side} fill nahi hua, app check karo")
+    order = (await client.orders.wait_for_order_trades_complete(
+        key=OrderId(created.order_id), timeout=20.0)).order
+    if order is None:
+        raise RuntimeError(f"{symbol}: order verify nahi hua, app check karo")
+    if order.avg_price is None:
+        return None, Decimal("0")
     return order.cum_qty, order.cum_qty.as_decimal() * order.avg_price
 
 
@@ -37,24 +31,32 @@ async def main():
         default_account_id=os.environ["POLYESTER_ACCOUNT_ID"].strip(),
     ) as client:
         await client.wait_for_catalogs()
+        overview = await client.market_overview.list(limit=100)
+        markets = [m.symbol for m in overview.markets if m.symbol.endswith("-USDT")]
+        print("Markets:", markets)
 
-        volume, start = Decimal("0"), time.monotonic()
-        pause = DURATION / float(TARGET / (2 * LEG))
-
-        while volume < TARGET and time.monotonic() - start < DURATION:
-            round_start = time.monotonic()
-
-            bought, value = await trade(client, "buy", max_quote_debit=str(LEG))
+        volume, i, start = Decimal("0"), 0, time.monotonic()
+        while markets and volume < TARGET and time.monotonic() - start < DURATION:
+            symbol = markets[i % len(markets)]
+            try:
+                bought, value = await trade(client, symbol, "buy", max_quote_debit=str(LEG))
+            except PolyesterApiError as e:
+                print(symbol, "skip:", e)
+                markets.remove(symbol)
+                continue
+            if bought is None:
+                print(symbol, "skip: fill nahi hua")
+                markets.remove(symbol)
+                continue
             volume += value
 
-            # Jitna BTC khareeda utna hi becho (pair ke step par round down)
-            qty = client.catalogs.floor_quantity_for_symbol(SYMBOL, bought)
-            _, value = await trade(client, "sell", qty=qty)
+            # Sell fail hua to bot ruk jayega
+            qty = client.catalogs.floor_quantity_for_symbol(symbol, bought)
+            _, value = await trade(client, symbol, "sell", qty=qty)
             volume += value
-
-            print(f"Volume: ~${volume:.0f} | {time.monotonic() - start:.0f}s")
-            if volume < TARGET:
-                await asyncio.sleep(max(0, pause - (time.monotonic() - round_start)))
+            i += 1
+            print(f"{symbol} | Volume: ~${volume:.0f}")
+            await asyncio.sleep(25)
 
         print(f"DONE: ~${volume:.0f}")
 
