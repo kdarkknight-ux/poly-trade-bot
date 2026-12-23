@@ -10,7 +10,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install "polyester-sdk==0.1.0a51"
+      - run: pip install "polyester-sdk==0.35.0"
+      - run: pip show polyester-sdk
       - run: python -u volume_bot.py
         env:
           POLYESTER_API_KEY_ID: ${{ secrets.POLYESTER_API_KEY_ID }}
