@@ -3,49 +3,38 @@ import os
 import time
 import uuid
 import asyncio
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal
 
 from polyester import AsyncPolyester, POLYESTER_TESTNET_ENVIRONMENT
 from polyester.models import OrderId
 
 SYMBOL = "BTC-USDT"
-LEG = Decimal("510")        # har order ka size (USDT)
+LEG = Decimal("510")        # har buy ka size (USDT)
 TARGET = Decimal("10000")   # total volume
 DURATION = 300              # seconds
 SLIPPAGE_BPS = 100
 
 
-async def trade(client, side, amount):
-    args = {"symbol": SYMBOL, "side": side, "order_type": "market",
-            "tif": "ioc", "max_slippage_bps": SLIPPAGE_BPS}
-    args["max_quote_debit" if side == "buy" else "quote_proceeds"] = str(amount)
-
-    preview = await client.orders.preview(**args)
-    if not preview.admissible:
-        raise RuntimeError(f"{side} rejected: {preview.rejection!r}")
-
+async def trade(client, side, **size):
     created = await client.orders.create(
-        client_order_id="vol-" + uuid.uuid4().hex[:24], **args)
-    if not created.order_id:
-        raise RuntimeError("Order ID nahi mila, app check karo")
+        symbol=SYMBOL, side=side, order_type="market", tif="ioc",
+        max_slippage_bps=SLIPPAGE_BPS,
+        client_order_id="vol-" + uuid.uuid4().hex[:24], **size)
 
     details = await client.orders.wait_for_order_trades_complete(
         key=OrderId(created.order_id), timeout=20.0)
-    if details.order is None or details.order.cum_qty is None:
-        raise RuntimeError("Fill verify nahi hua, app check karo")
-
-    candles = (await client.market_data.get_candles(
-        symbol=SYMBOL, timeframe="5m", limit=2)).candles
-    price = Decimal(str(max(candles, key=lambda c: int(c.ts_sec)).close))
-    return details.order.cum_qty.as_decimal() * price   # andazan value
+    order = details.order
+    if order is None or order.avg_price is None:
+        raise RuntimeError(f"{side} fill nahi hua, app check karo")
+    return order.cum_qty, order.cum_qty.as_decimal() * order.avg_price
 
 
 async def main():
     async with AsyncPolyester(
         environment=POLYESTER_TESTNET_ENVIRONMENT,
-        api_key_id=os.environ["POLYESTER_API_KEY_ID"],
-        api_private_key=os.environ["POLYESTER_API_PRIVATE_KEY"],
-        default_account_id=os.environ["POLYESTER_ACCOUNT_ID"],
+        api_key_id=os.environ["POLYESTER_API_KEY_ID"].strip(),
+        api_private_key=os.environ["POLYESTER_API_PRIVATE_KEY"].strip(),
+        default_account_id=os.environ["POLYESTER_ACCOUNT_ID"].strip(),
     ) as client:
         await client.wait_for_catalogs()
 
@@ -55,13 +44,13 @@ async def main():
         while volume < TARGET and time.monotonic() - start < DURATION:
             round_start = time.monotonic()
 
-            bought = await trade(client, "buy", LEG)
-            if bought <= 0:
-                raise RuntimeError("Buy fill nahi hua, book khali ho sakti hai")
-            volume += bought
+            bought, value = await trade(client, "buy", max_quote_debit=str(LEG))
+            volume += value
 
-            amount = (bought * Decimal("0.99")).quantize(Decimal("0.01"), ROUND_DOWN)
-            volume += await trade(client, "sell", amount)
+            # Jitna BTC khareeda utna hi becho (pair ke step par round down)
+            qty = client.catalogs.floor_quantity_for_symbol(SYMBOL, bought)
+            _, value = await trade(client, "sell", qty=qty)
+            volume += value
 
             print(f"Volume: ~${volume:.0f} | {time.monotonic() - start:.0f}s")
             if volume < TARGET:
