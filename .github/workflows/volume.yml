@@ -1,17 +1,24 @@
-name: Volume Test
+name: Volume Bot
+
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "7 * * * *"    # har ghante, 7ve minute par
+
+concurrency:
+  group: volume-bot
+  cancel-in-progress: false
+
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - run: pip install "polyester-sdk==0.35.0"
-      - run: pip show polyester-sdk
+          python-version: "3.12"
+      - run: pip install polyester-sdk
       - run: python -u volume_bot.py
         env:
           POLYESTER_API_KEY_ID: ${{ secrets.POLYESTER_API_KEY_ID }}
