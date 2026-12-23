@@ -5,7 +5,7 @@ from polyester import AsyncPolyester, POLYESTER_TESTNET_ENVIRONMENT, PolyesterAp
 from polyester.models import OrderId
 
 LEG = Decimal("510")
-TARGET = Decimal("10000")   # sab markets ka total
+TARGET = Decimal("50000")   # sab markets ka total
 DURATION = 300
 
 
