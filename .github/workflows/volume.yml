@@ -3,7 +3,7 @@ name: Volume Bot
 on:
   workflow_dispatch:
   schedule:
-    - cron: "7 * * * *"    # har ghante, 7ve minute par
+    - cron: "9 */2 * * *"    # har 2 ghante, 7ve minute par
 
 concurrency:
   group: volume-bot
